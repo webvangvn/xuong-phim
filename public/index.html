@@ -2,6 +2,8 @@
 <html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Xưởng phim bỏ túi</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0F766E">
 <meta name="description" content="Từ một bức ảnh đến kịch bản, storyboard và kế hoạch sản xuất.">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -31,8 +33,10 @@ button.card{cursor:pointer}.card.sel{border:2px solid var(--ac);background:var(-
 .tag{font-size:12px;padding:3px 10px;border-radius:12px;background:var(--tag);color:var(--mut)}
 .thumbs{display:flex;gap:8px;flex-wrap:wrap}.thumbs img{width:76px;height:76px;object-fit:cover;border-radius:10px}
 input[type=text]{height:48px;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:0 14px;font:inherit;background:var(--card);color:var(--ink);width:100%}
-.err{color:#B3261E;font-size:14px}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .err{color:#F2B8B5}}
+.err{color:#B3261E;font-size:14px}.ok{color:#0B5A53;font-size:14px}
+select{height:48px;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:0 10px;font:inherit;background:var(--card);color:var(--ink);width:100%}
+input[type=password]{height:48px;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:0 14px;font:inherit;background:var(--card);color:var(--ink);width:100%}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .err{color:#F2B8B5}:root:not([data-theme="light"]) .ok{color:#7DE0D3}}
 :root[data-theme="dark"] .err{color:#F2B8B5}
 pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.5 ui-monospace,Menlo,monospace;color:var(--mut)}
 .bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line)}
@@ -47,24 +51,117 @@ const STEPS=['Ảnh','Chủ đề','Câu chuyện','Kịch bản','Storyboard','
 function h(t,a,...c){const e=document.createElement(t);for(const k in (a||{})){if(k==='on'){for(const v in a.on)e.addEventListener(v,a.on[v]);}else if(k==='class')e.className=a[k];else if(k==='dis'){e.disabled=!!a[k];}else e.setAttribute(k,a[k]);}c.flat().forEach(x=>e.append(x&&x.nodeType?x:document.createTextNode(x==null?'':x)));return e;}
 const ctx=()=>'Nền tảng: '+S.platform+'. Thể loại: '+S.genre+'. Ghi chú: '+(S.note||'không')+'.';
 const toB64=b=>new Promise((r,j)=>{const f=new FileReader();f.onload=()=>r(String(f.result).split(',')[1]);f.onerror=j;f.readAsDataURL(b);});
-const getCode=()=>{try{return localStorage.getItem('xp.code')||'';}catch(e){return '';}};
+const safe=n=>{try{return window[n];}catch(e){return null;}};
+const store=a=>({get(k){try{return a.getItem(k);}catch(e){return null;}},set(k,v){try{a.setItem(k,v);}catch(e){}},del(k){try{a.removeItem(k);}catch(e){}}});
+const LS=store(safe('localStorage')),SS=store(safe('sessionStorage'));
+const GAPI='https://generativelanguage.googleapis.com/v1beta';
+const FALLBACK=['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite','gemini-flash-latest'];
+const getKey=()=>(SS.get('xp.key')||LS.get('xp.key')||'').trim();
+function setKey(k,remember){SS.del('xp.key');LS.del('xp.key');if(k)(remember?LS:SS).set('xp.key',k);}
+const getModel=()=>(LS.get('xp.model')||'gemini-flash-latest').replace(/^models\//,'');
+function getModels(){try{const a=JSON.parse(LS.get('xp.models')||'null');if(Array.isArray(a)&&a.length)return a;}catch(e){}return FALLBACK.map(id=>({id:id,label:id}));}
+function apiErr(s,j,model){
+  const m=(j&&j.error&&j.error.message)||'';
+  if(s===400&&/api key/i.test(m))return 'API key không hợp lệ. Hãy kiểm tra lại trong Cài đặt AI.';
+  if(s===401||s===403)return 'API key bị từ chối hoặc chưa được cấp quyền ('+s+'). '+m;
+  if(s===404)return 'Model "'+(model||getModel())+'" không còn hoặc không dùng được với key của bạn. Hãy chọn model khác trong Cài đặt AI.';
+  if(s===429)return 'Đã hết hạn mức hoặc gọi quá nhanh. Hãy đợi một lúc hoặc đổi model.';
+  if(s>=500)return 'Gemini đang quá tải ('+s+'), hãy thử lại sau ít phút.';
+  return m||('Lỗi từ Gemini ('+s+').');
+}
+async function listModels(key){
+  let r;try{r=await fetch(GAPI+'/models?pageSize=1000',{headers:{'x-goog-api-key':key}});}catch(e){throw new Error('Không kết nối được Gemini API. Kiểm tra mạng.');}
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){const e=new Error(apiErr(r.status,j,''));e.auth=(r.status===400&&/api key/i.test((j.error&&j.error.message)||''))||r.status===401||r.status===403;throw e;}
+  const bad=/(tts|image|live|embed|audio|transcribe|robotics|computer|omni|native|translate|aqa|learnlm|banana|veo|imagen|lyria|research|antigravity)/i;
+  const out=(j.models||[]).filter(m=>/^models\/gemini/.test(m.name)&&(m.supportedGenerationMethods||[]).includes('generateContent')&&!bad.test(m.name)).map(m=>{const id=m.name.replace(/^models\//,'');return {id:id,label:(m.displayName||id)+' ('+id+')'};});
+  out.sort((a,b)=>b.id.localeCompare(a.id,'en',{numeric:true}));
+  return out;
+}
 async function ask(p,imgs){
   if(!navigator.onLine)throw new Error('Bạn đang offline. Cần có mạng để dùng AI.');
+  const key=getKey();
+  if(!key){const e=new Error('Chưa có API key Gemini. Hãy nhập khóa của bạn để dùng AI.');e.needKey=true;throw e;}
+  const model=getModel();
   const images=imgs&&imgs.length?await Promise.all(imgs.map(toB64)):[];
-  const body=JSON.stringify({prompt:'Chỉ trả về JSON hợp lệ, không kèm giải thích. Viết tiếng Việt tự nhiên, ngắn gọn, có cá tính. '+p,images:images});
-  const go=()=>fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','x-access-code':getCode()},body:body});
-  let r=await go();
-  if(r.status===401){
-    const c=window.prompt('Nhập mã truy cập:');
-    if(!c)throw new Error('Cần mã truy cập để dùng AI.');
-    try{localStorage.setItem('xp.code',c);}catch(e){}
-    r=await go();
-    if(r.status===401){try{localStorage.removeItem('xp.code');}catch(e){}}
+  const parts=images.map(d=>({inline_data:{mime_type:'image/jpeg',data:d}}));
+  parts.push({text:'Chỉ trả về JSON hợp lệ, không kèm giải thích. Viết tiếng Việt tự nhiên, ngắn gọn, có cá tính. '+p});
+  const body=JSON.stringify({contents:[{role:'user',parts:parts}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:16384,temperature:0.9}});
+  let r,j;
+  for(let t=0;t<2;t++){
+    try{r=await fetch(GAPI+'/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:body});}
+    catch(e){throw new Error('Không kết nối được Gemini API. Kiểm tra mạng.');}
+    j=await r.json().catch(()=>({}));
+    if(r.status===503&&t===0){await new Promise(z=>setTimeout(z,1500));continue;}
+    break;
   }
-  if(!r.ok){let m='';try{m=(await r.json()).error;}catch(e){}throw new Error(m||'Máy chủ lỗi ('+r.status+').');}
-  const t=(await r.json()).text||'',a=t.indexOf('{'),z=t.lastIndexOf('}');
+  if(!r.ok)throw new Error(apiErr(r.status,j,model));
+  if(j.promptFeedback&&j.promptFeedback.blockReason)throw new Error('Gemini từ chối nội dung này ('+j.promptFeedback.blockReason+'). Hãy thử ảnh hoặc ghi chú khác.');
+  const c=(j.candidates||[])[0];
+  const t=c&&c.content&&c.content.parts?c.content.parts.filter(x=>!x.thought).map(x=>x.text||'').join(''):'';
+  if(!t)throw new Error(c&&c.finishReason==='MAX_TOKENS'?'Gemini trả lời quá dài nên bị cắt, hãy thử lại.':'Gemini không trả về nội dung, hãy thử lại.');
+  const a=t.indexOf('{'),z=t.lastIndexOf('}');
   if(a<0||z<a)throw new Error('AI trả về sai định dạng, hãy thử lại.');
   try{return JSON.parse(t.slice(a,z+1));}catch(e){throw new Error('AI trả về sai định dạng, hãy thử lại.');}
+}
+const ST={draft:'',remember:!SS.get('xp.key'),busy:false,msg:'',ok:false,back:'new',custom:null};
+function openSettings(msg){if(S.view!=='settings')ST.back=S.view;S.view='settings';ST.msg=msg||'';ST.ok=false;ST.custom=null;ST.draft='';render();}
+function keyCard(){return getKey()?'':h('div',{class:'card sel'},h('b',{},'Cần API key Gemini'),h('span',{class:'mut'},'Dùng khóa của riêng bạn. Khóa chỉ nằm trên thiết bị này và app gọi thẳng tới Google, không qua máy chủ nào khác.'),h('button',{class:'btn',on:{click:()=>openSettings('')}},'Nhập API key'));}
+async function verifyKey(){
+  let bad=false;
+  ST.busy=true;ST.ok=false;ST.msg='Đang kiểm tra key…';renderSettings();
+  try{
+    const list=await listModels(getKey());
+    if(!list.length)throw new Error('Key hợp lệ nhưng không thấy model nào dùng được.');
+    LS.set('xp.models',JSON.stringify(list));
+    let note='';
+    if(!list.some(m=>m.id===getModel())&&!ST.custom){const p=list.find(m=>/flash/i.test(m.id)&&!/lite/i.test(m.id))||list[0];LS.set('xp.model',p.id);note=' Model cũ không còn, đã chọn '+p.id+'.';}
+    ST.ok=true;ST.msg='Key hợp lệ. Tìm thấy '+list.length+' model.'+note;
+  }catch(e){ST.ok=false;ST.msg=e.message||'Không kiểm tra được key.';if(e.auth)bad=true;}
+  ST.busy=false;renderSettings();return !bad;
+}
+async function saveKey(){
+  const k=(ST.draft||'').trim();
+  if(!k&&!getKey()){ST.ok=false;ST.msg='Hãy dán API key trước.';return renderSettings();}
+  if(k&&!/^[\w-]{20,}$/.test(k)){ST.ok=false;ST.msg='API key trông không đúng (chỉ gồm chữ, số, gạch). Hãy dán lại.';return renderSettings();}
+  const prev=getKey();
+  setKey(k||prev,ST.remember);ST.draft='';
+  const good=await verifyKey();
+  if(!good&&k){setKey(prev,ST.remember);renderSettings();}
+}
+async function testModel(){
+  ST.busy=true;ST.ok=false;ST.msg='Đang thử gọi '+getModel()+'…';renderSettings();
+  try{await ask('Trả về {"ok":true}');ST.ok=true;ST.msg='Gọi thử thành công với '+getModel()+'.';}
+  catch(e){ST.ok=false;ST.msg=e.message||'Gọi thử thất bại.';}
+  ST.busy=false;renderSettings();
+}
+function renderSettings(){
+  const app=document.getElementById('app'),bar=document.getElementById('bar');
+  const has=!!getKey(),ms=getModels(),cur=getModel();
+  const custom=ST.custom!=null?ST.custom:!ms.some(m=>m.id===cur);
+  const kin=h('input',{type:'password',id:'k',autocomplete:'off',autocapitalize:'off',spellcheck:'false',placeholder:has?'Đã lưu khóa. Dán khóa mới để thay':'Dán API key Gemini',on:{input:e=>{ST.draft=e.target.value;}}});
+  kin.value=ST.draft;
+  const rem=h('input',{type:'checkbox',id:'rem',on:{change:e=>{ST.remember=e.target.checked;}}});rem.checked=ST.remember;
+  const sel=h('select',{id:'mdl',on:{change:e=>{if(e.target.value==='__c'){ST.custom=true;}else{ST.custom=false;LS.set('xp.model',e.target.value);}renderSettings();}}},
+    ms.map(m=>h('option',{value:m.id},m.label)),h('option',{value:'__c'},'Khác (tự nhập tên model)'));
+  sel.value=custom?'__c':cur;
+  const cin=custom?h('input',{type:'text',id:'cm',placeholder:'Ví dụ: gemini-3.8-flash',autocapitalize:'off',spellcheck:'false',on:{change:e=>{const v=e.target.value.trim().replace(/^models\//,'');if(v)LS.set('xp.model',v);}}}):'';
+  if(cin)cin.value=ms.some(m=>m.id===cur)?'':cur;
+  app.replaceChildren(
+    h('h1',{},'Cài đặt AI'),
+    h('div',{class:'mut'},'App gọi thẳng tới Google Gemini bằng API key của bạn. Không có máy chủ trung gian.'),
+    h('div',{class:'card'},h('label',{for:'k'},h('b',{},'API key Gemini')),kin,
+      h('div',{class:'row',style:'justify-content:flex-start'},h('button',{class:'chip',on:{click:()=>{kin.type=kin.type==='password'?'text':'password';}}},'Hiện / ẩn'),
+        h('label',{for:'rem',style:'display:flex;gap:8px;align-items:center;font-size:14px;min-height:44px'},rem,'Ghi nhớ trên thiết bị này')),
+      h('span',{class:'mut'},ST.remember?'Khóa được lưu trong trình duyệt của thiết bị này. Đừng bật trên máy dùng chung.':'Khóa chỉ giữ đến khi đóng tab hoặc app.'),
+      h('span',{class:'mut'},'Lấy khóa tại aistudio.google.com/apikey. Nên giới hạn khóa theo tên miền app và đặt hạn mức chi tiêu.'),
+      h('button',{class:'btn pri',dis:ST.busy,on:{click:saveKey}},'Lưu và kiểm tra key')),
+    h('div',{class:'card'},h('label',{for:'mdl'},h('b',{},'Phiên bản model')),sel,cin,
+      h('span',{class:'mut'},'Danh sách lấy từ key của bạn sau khi kiểm tra. Tên có “latest” là bí danh, Google có thể đổi model phía sau mà không báo.'),
+      h('button',{class:'btn',dis:ST.busy||!has,on:{click:testModel}},'Gọi thử model này')),
+    ST.msg?h('div',{class:ST.ok?'ok':'err',role:'status'},ST.msg):'',
+    has?h('button',{class:'btn',dis:ST.busy,on:{click:()=>{setKey('');ST.draft='';ST.ok=false;ST.msg='Đã xóa API key khỏi thiết bị này.';renderSettings();}}},'Xóa API key khỏi thiết bị'):'');
+  bar.replaceChildren(h('button',{class:'btn pri',dis:ST.busy,on:{click:()=>{S.view=ST.back==='settings'?'new':ST.back;render();}}},'Xong'));
 }
 function saveBlob(b,name){
   const f=new File([b],name,{type:'application/pdf'});
@@ -86,7 +183,7 @@ async function shrink(f){
   c.width=Math.round(b.width*k);c.height=Math.round(b.height*k);c.getContext('2d').drawImage(b,0,0,c.width,c.height);
   return new Promise(r=>c.toBlob(r,'image/jpeg',.8));
 }
-async function run(fn){S.err='';S.busy=true;render();try{await fn();}catch(e){S.err=(e&&(e.message||e.code))||'Có lỗi, hãy thử lại.';}S.busy=false;save();render();}
+async function run(fn){S.err='';S.busy=true;render();let nk=null;try{await fn();}catch(e){if(e&&e.needKey)nk=e.message;else S.err=(e&&(e.message||e.code))||'Có lỗi, hãy thử lại.';}S.busy=false;save();if(nk)openSettings(nk);else render();}
 const A={
  topics:()=>run(async()=>{
   const imgs=await Promise.all(S.imgs.map(shrink));if(S.imgs.length)S.thumbs=await Promise.all(S.imgs.map(thumb));
@@ -135,7 +232,7 @@ function cleanSvg(v){
 }
 const svgUri=v=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(v);
 async function illus(){
-  S.err='';S.busy=true;S.art=[];render();
+  S.err='';S.busy=true;S.art=[];render();let nk=null;
   try{
     for(let i=0;i<S.shots.length;i++){
       S.ill=i+1;render();
@@ -143,8 +240,8 @@ async function illus(){
       const r=await ask('Vẽ hình storyboard phác thảo cho shot: '+sh.coscanh+', góc máy '+sh.gocmay+', '+sh.mota+'. Bối cảnh: '+S.desc+'. Trả về {"svg":"..."} với một SVG hợp lệ viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg", phong cách phác thảo đơn giản, nền màu nhạt, 4-8 hình khối phẳng đúng cỡ cảnh và góc máy, không có chữ, không script, tối đa 900 ký tự.');
       S.art[i]=cleanSvg(r&&r.svg);render();
     }
-  }catch(e){S.err=(e&&(e.message||e.code))||'Không vẽ được hình, hãy thử lại.';}
-  S.busy=false;S.ill=0;save();render();
+  }catch(e){if(e&&e.needKey)nk=e.message;else S.err=(e&&(e.message||e.code))||'Không vẽ được hình, hãy thử lại.';}
+  S.busy=false;S.ill=0;save();if(nk)openSettings(nk);else render();
 }
 async function exportPDF(){
   S.pdfBusy=true;S.err='';render();
@@ -178,7 +275,7 @@ async function exportPDF(){
 }
 function renderHome(){
   const app=document.getElementById('app'),bar=document.getElementById('bar'),list=lsGet();
-  app.replaceChildren(h('h1',{},'Dự án của tôi'),h('div',{class:'mut'},'Dự án được lưu ngay trên thiết bị này.'),installCard(),
+  app.replaceChildren(h('div',{class:'row'},h('h1',{},'Dự án của tôi'),h('button',{class:'chip',on:{click:()=>openSettings('')}},'Cài đặt AI')),h('div',{class:'mut'},'Dự án được lưu ngay trên thiết bị này.'),installCard(),keyCard(),
     ...list.map(q=>{
       const del=h('button',{class:'btn',on:{click:()=>{if(del.dataset.s){lsSet(lsGet().filter(z=>z.id!==q.id));render();}else{del.dataset.s='1';del.textContent='Bấm lần nữa để xóa';}}}},'Xóa');
       return h('div',{class:'card'},h('div',{class:'row'},h('b',{},q.title),h('span',{class:'tag'},STEPS[q.d.step])),h('span',{class:'mut'},q.d.platform+' · '+q.d.genre+' · '+new Date(q.at).toLocaleDateString('vi-VN')),
@@ -192,11 +289,11 @@ const V=[
  ()=>{
   const fi=(cap)=>{const i=h('input',{type:'file',accept:'image/*',multiple:'',style:'display:none',on:{change:e=>{S.imgs=S.imgs.concat([...e.target.files]).slice(0,5);render();}}});if(cap)i.setAttribute('capture','environment');return i;};
   const cam=fi(true),lib=fi(false);
-  return [h('h1',{},'Xưởng phim bỏ túi'),h('div',{class:'mut'},'Chụp hoặc tải ảnh vật thể, sự kiện bạn thấy, rồi để AI dựng thành câu chuyện, kịch bản và kế hoạch sản xuất.'),installCard(),
+  return [h('h1',{},'Xưởng phim bỏ túi'),h('div',{class:'mut'},'Chụp hoặc tải ảnh vật thể, sự kiện bạn thấy, rồi để AI dựng thành câu chuyện, kịch bản và kế hoạch sản xuất.'),installCard(),keyCard(),
    h('div',{class:'row'},h('button',{class:'btn',on:{click:()=>cam.click()}},'Chụp ảnh'),h('button',{class:'btn',on:{click:()=>lib.click()}},'Chọn từ thư viện'),cam,lib),
    h('div',{class:'thumbs'},S.imgs.length?S.imgs.map(f=>h('img',{src:URL.createObjectURL(f),alt:'Ảnh đã chọn'})):S.thumbs.map(u=>h('img',{src:u,alt:'Ảnh đã lưu'}))),
    h('label',{class:'mut',for:'note'},'Ghi chú (không bắt buộc)'),
-   h('input',{type:'text',id:'note',value:S.note,placeholder:'Ví dụ: quán cà phê cũ ở quận 1',on:{input:e=>{S.note=e.target.value;}}}),
+   h('input',{type:'text',id:'note',value:S.note,placeholder:'Ví dụ: quán cà phê cũ ở quận 1',on:{input:e=>{S.note=e.target.value;const b=document.querySelector('#bar .btn.pri');if(b)b.disabled=S.busy||!(S.imgs.length>0||S.note.trim().length>2||!!S.desc);}}}),
    h('div',{class:'mut'},'Đăng lên'),h('div',{class:'row',style:'justify-content:flex-start'},PL.map(p=>h('button',{class:'chip'+(p===S.platform?' on':''),on:{click:()=>{S.platform=p;render();}}},p))),
    h('div',{class:'mut'},'Thể loại'),h('div',{class:'row',style:'justify-content:flex-start'},GE.map(g=>h('button',{class:'chip'+(g===S.genre?' on':''),on:{click:()=>{S.genre=g;render();}}},g)))];
  },
@@ -214,11 +311,12 @@ const V=[
  }
 ];
 function render(){
+  if(S.view==='settings'){renderSettings();return;}
   if(S.view==='home'){renderHome();return;}
   save();
   const app=document.getElementById('app'),bar=document.getElementById('bar');
   const keepNote=document.activeElement&&document.activeElement.id==='note';
-  app.replaceChildren(h('div',{class:'prog'},STEPS.map((n,i)=>h('i',{class:i<=S.step?'on':'',title:n}))),h('div',{class:'row'},h('span',{class:'mut'},'Bước '+(S.step+1)+'/6: '+STEPS[S.step]),h('button',{class:'chip',on:{click:()=>{S.view='home';render();}}},'Dự án đã lưu')),...V[S.step](),S.step>=3&&S.script?h('button',{class:'btn',dis:S.pdfBusy,on:{click:exportPDF}},S.pdfBusy?'Đang tạo PDF…':'Xuất PDF'):'',S.err?h('div',{class:'err',role:'alert'},S.err):'');
+  app.replaceChildren(h('div',{class:'prog'},STEPS.map((n,i)=>h('i',{class:i<=S.step?'on':'',title:n}))),h('div',{class:'row'},h('span',{class:'mut'},'Bước '+(S.step+1)+'/6: '+STEPS[S.step]),h('div',{class:'row'},h('button',{class:'chip',on:{click:()=>openSettings('')}},'Cài đặt AI'),h('button',{class:'chip',on:{click:()=>{S.view='home';render();}}},'Dự án đã lưu'))),...V[S.step](),S.step>=3&&S.script?h('button',{class:'btn',dis:S.pdfBusy,on:{click:exportPDF}},S.pdfBusy?'Đang tạo PDF…':'Xuất PDF'):'',S.err?h('div',{class:'err',role:'alert'},S.err):'');
   bar.replaceChildren();
   const back=S.step>0?h('button',{class:'btn',dis:S.busy,on:{click:()=>{if(S.step===5&&S.out){S.out=null;S.mode='';}else S.step--;render();}}},'Quay lại'):null;
   const ready=[S.imgs.length>0||S.note.trim().length>2||!!S.desc,S.topic>=0,S.story>=0,!!S.script,S.shots.length>0,false][S.step];

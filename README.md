@@ -1,30 +1,29 @@
-# Xưởng phim bỏ túi (PWA, bản Gemini)
+# Xưởng phim bỏ túi (PWA, bản Gemini, tự mang API key)
 
-Giống bản Claude, nhưng phần AI chạy bằng Google Gemini. Giao diện, lưu dự án, xuất PDF, cài ra màn hình chính giữ nguyên.
+App chạy hoàn toàn trên trình duyệt. **Không có máy chủ API.** Mỗi người dùng nhập API key Gemini của chính họ, chọn phiên bản model, và app gọi thẳng tới `generativelanguage.googleapis.com`.
 
-## Khác bản Claude
-- `api/ai.js` gọi Gemini (`generateContent`), dùng biến môi trường `GEMINI_API_KEY`.
-- Mô hình mặc định `gemini-flash-latest`. Muốn cố định, đặt `GEMINI_MODEL`, ví dụ `gemini-2.5-flash`. Kiểm tra tên mô hình còn dùng được tại ai.google.dev/gemini-api/docs/models.
+## Cách hoạt động
+- Bấm **Cài đặt AI** (hoặc thẻ “Cần API key Gemini” ở màn hình đầu) để dán khóa. Lấy khóa tại aistudio.google.com/apikey.
+- Bấm **Lưu và kiểm tra key**: app gọi `GET /v1beta/models` bằng khóa đó, lấy danh sách model có hỗ trợ `generateContent` và đổ vào ô chọn **Phiên bản model**.
+- Muốn dùng model chưa có trong danh sách: chọn “Khác (tự nhập tên model)”.
+- Nút **Gọi thử model này** gửi một yêu cầu nhỏ để biết model và hạn mức có chạy được không.
+- Khóa gửi bằng header `x-goog-api-key`, không đặt trên URL.
+- Chưa nhập khóa mà bấm tính năng AI thì app tự mở màn hình Cài đặt AI.
 
-## QUAN TRỌNG: khóa API
-- **Không dán khóa vào mã nguồn hoặc file `index.html`.** Ai mở trang cũng đọc được, rồi dùng tiền của bạn.
-- Chỉ đặt khóa trong **Environment Variables** của Vercel (hoặc file `.env` trên máy, đã nằm trong `.gitignore`).
-- Nếu khóa từng bị dán vào chỗ công khai (chat, ảnh chụp màn hình, kho mã), hãy tạo khóa mới tại aistudio.google.com/apikey rồi xóa khóa cũ.
+## Lưu khóa
+- Mặc định bật “Ghi nhớ trên thiết bị này” (localStorage). Bỏ tick thì khóa chỉ nằm trong sessionStorage, mất khi đóng tab.
+- Khóa không được lưu vào dự án, không đi vào PDF, không gửi tới máy chủ nào ngoài Google.
+- Rủi ro cần biết: mã chạy trên trang đọc được localStorage. App đã có Content-Security-Policy chỉ cho phép kết nối tới Google và tải script từ cdnjs, nhưng đừng bật ghi nhớ trên máy dùng chung.
+- Nên vào Google Cloud Console giới hạn khóa theo “HTTP referrers” là tên miền app của bạn, và đặt hạn mức chi tiêu.
 
-## Đưa lên mạng bằng Vercel
-1. Đưa thư mục lên GitHub rồi tạo dự án trên vercel.com, hoặc chạy `npx vercel` rồi `npx vercel --prod` trong thư mục này.
-2. Trong **Project Settings, Environment Variables** thêm `GEMINI_API_KEY` và `ACCESS_CODE` (mã bí mật bạn tự đặt, để chỉ người có mã mới dùng được).
-3. Deploy lại. Mở `https://ten-du-an.vercel.app`, lần đầu bấm tính năng AI thì nhập `ACCESS_CODE`.
+## Triển khai
+Chỉ là file tĩnh trong `public/`. Dùng được Vercel, Netlify, GitHub Pages, Cloudflare Pages. Với Vercel: `npx vercel --prod`, không cần biến môi trường nào. Cần HTTPS để cài PWA và gọi camera.
 
 ## Chạy thử trên máy
-Tạo `.env` theo `.env.example`, chạy `npx vercel dev`, mở `http://localhost:3000`.
-
-## Cài lên điện thoại
-- Android (Chrome): bấm “Cài đặt” trong app hoặc menu ba chấm, chọn “Cài đặt ứng dụng”.
-- iPhone (Safari): nút Chia sẻ, chọn “Thêm vào MH chính”.
+`cd public && python3 -m http.server 3000`, mở `http://localhost:3000`.
 
 ## Lưu ý
-- Dự án lưu trong trình duyệt từng thiết bị, chưa đồng bộ giữa các máy.
-- Gói miễn phí của Gemini có thể có giới hạn lượt và dữ liệu gửi lên có thể được dùng để cải thiện sản phẩm; xem điều khoản hiện hành của Google trước khi cho người dùng ngoài dùng.
-- Chất lượng hình phác thảo và kịch bản có thể khác bản Claude; thử vài lần rồi chỉnh prompt trong `index.html` nếu cần.
-- Sau khi sửa `index.html`, đổi `const V = 'xp-g1'` trong `sw.js` thành `xp-g2` để máy người dùng nhận bản mới.
+- Dự án lưu trong trình duyệt từng thiết bị, chưa đồng bộ.
+- Ảnh và nội dung gửi thẳng từ máy bạn tới Google. Gói miễn phí của Gemini có thể dùng dữ liệu để cải thiện sản phẩm; xem điều khoản hiện hành.
+- Tên model Gemini đổi và bị thu hồi khá nhanh (dòng 2.5 đã deprecate). Vì vậy app không cố định tên model trong mã; luôn lấy danh sách từ key. Nếu gặp lỗi “model không còn”, vào Cài đặt AI bấm kiểm tra key rồi chọn lại.
+- Sau khi sửa `index.html`, đổi `const V = 'xp-g2'` trong `sw.js` thành `xp-g3` để máy người dùng nhận bản mới.
